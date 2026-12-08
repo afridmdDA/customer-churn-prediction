@@ -1,0 +1,255 @@
+# Customer Churn Prediction
+
+Which customers will leave a telecom service, and what drives it? A
+product-retention question: who churns, why, and who to save first.
+Built with Python, pandas, scikit-learn, and seaborn.
+
+## The question
+
+A telecom company loses about 1 in 4 customers. The question is not
+just *who* will leave, but *why* — so the retention team can act on
+the right customers with the right offer, instead of discounting
+everyone.
+
+This analysis tests three things against the data: is churn driven by
+how long a customer has been around, by the contract and payment
+setup, or by the service itself (internet type, add-ons, price)?
+
+## The data
+
+`data/Telco-Customer-Churn.csv` — the IBM Telco Customer Churn
+dataset, 7,043 customers, 21 columns, downloaded from the public
+mirror at
+https://github.com/IBM/telco-customer-churn-on-icp4d (file
+`data/Telco-Customer-Churn.csv`). The same dataset is also on Kaggle
+("Telco Customer Churn") and the UCI Machine Learning Repository.
+
+| Column | Description |
+|---|---|
+| customerID | Unique customer identifier |
+| gender | Male / Female |
+| SeniorCitizen | 0 / 1 |
+| Partner | Yes / No |
+| Dependents | Yes / No |
+| tenure | Months as a customer |
+| PhoneService | Yes / No |
+| MultipleLines | Yes / No / No phone service |
+| InternetService | DSL / Fiber optic / No |
+| OnlineSecurity | Yes / No / No internet service |
+| OnlineBackup | Yes / No / No internet service |
+| DeviceProtection | Yes / No / No internet service |
+| TechSupport | Yes / No / No internet service |
+| StreamingTV | Yes / No / No internet service |
+| StreamingMovies | Yes / No / No internet service |
+| Contract | Month-to-month / One year / Two year |
+| PaperlessBilling | Yes / No |
+| PaymentMethod | Electronic check / Mailed check / Bank transfer (automatic) / Credit card (automatic) |
+| MonthlyCharges | Monthly bill, $ |
+| TotalCharges | Total billed to date, $ |
+| Churn | Yes / No — the target |
+
+Cleaning: `TotalCharges` arrives as text and is blank for 11
+customers. All 11 are tenure-0 customers (just signed up, no bill
+yet). With only 11 rows (0.2%) the honest choice is to drop them
+rather than invent a value. After cleaning: **7,032 customers**.
+`Churn` is encoded Yes = 1 / No = 0, and `customerID` is dropped —
+it is an identifier, not a signal.
+
+## How to run
+
+```bash
+pip install -r requirements.txt
+python churn_analysis.py
+```
+
+This prints the full findings to the terminal and saves 6 charts to
+`images/` (each as `.png` and `.svg`).
+
+## Findings
+
+### 1. Churn is 26.6% overall — and a model that predicts "nobody churns" is 73.4% accurate
+
+| | Customers | Share |
+|---|---|---|
+| Churned | 1,869 | 26.6% |
+| Stayed | 5,163 | 73.4% |
+
+The target is imbalanced: about 1 in 4 customers churns. That is why
+accuracy is not the headline metric in this project — a model that
+predicts "nobody churns" scores 73.4% accuracy and catches zero
+churners. ROC-AUC, precision, recall, and F1 for the churn class are
+what matters.
+
+### 2. New customers are the risk — churn falls steeply with tenure
+
+| Tenure | Customers | Churn rate |
+|---|---|---|
+| 1–12 months | 2,175 | 47.7% |
+| 13–24 months | 1,024 | 28.7% |
+| 25–48 months | 1,594 | 20.4% |
+| 49–72 months | 2,239 | 9.5% |
+
+- **Nearly half of first-year customers leave (47.7%)**, versus
+  **9.5%** of customers past four years — a 5x gap.
+- Mean tenure of churned customers: **18.0 months**. Mean tenure of
+  customers who stayed: **37.7 months**.
+- Correlation between tenure and churn: **−0.354**.
+
+![Churn rate by tenure](images/churn_by_tenure.svg)
+
+### 3. Month-to-month contracts churn 15x more than two-year ones
+
+| Contract | Customers | Churn rate |
+|---|---|---|
+| Month-to-month | 3,875 | 42.7% |
+| One year | 1,472 | 11.3% |
+| Two year | 1,685 | 2.8% |
+
+- A customer on a month-to-month contract churns at **42.7%**;
+  on a two-year contract, **2.8%**.
+- The contract is the single biggest structural lever in the data —
+  bigger than any service feature.
+
+![Churn rate by contract](images/churn_by_contract.svg)
+
+### 4. Electronic-check payers and fiber customers churn the most
+
+| Payment method | Customers | Churn rate |
+|---|---|---|
+| Electronic check | 2,365 | 45.3% |
+| Mailed check | 1,604 | 19.2% |
+| Bank transfer (automatic) | 1,542 | 16.7% |
+| Credit card (automatic) | 1,521 | 15.3% |
+
+- **Electronic-check payers churn at 45.3%** — about 3x the rate of
+  customers on automatic credit-card payments (15.3%). Every
+  automatic payment method sits under 20%.
+- Fiber-optic customers churn at **41.9%**, versus **19.0%** for DSL
+  and **7.4%** for customers with no internet service.
+- Churned customers pay more: mean monthly charge **$74.44** for
+  churners vs **$61.31** for customers who stayed. Correlation
+  between monthly charges and churn: **0.193**.
+
+### 5. Add-on services protect — streaming does not
+
+| Service | Churn with it | Churn without it |
+|---|---|---|
+| OnlineSecurity | 14.6% | 41.8% |
+| TechSupport | 15.2% | 41.6% |
+| OnlineBackup | 21.6% | 39.9% |
+| DeviceProtection | 22.5% | 39.1% |
+| StreamingTV | 30.1% | 33.5% |
+| StreamingMovies | 30.0% | 33.7% |
+
+"Without it" means customers who have internet service but don't have
+the add-on — customers with no internet service are in neither group.
+
+- Customers with OnlineSecurity churn at **14.6%** versus **41.8%**
+  without it; TechSupport shows the same pattern (**15.2%** vs
+  **41.6%**).
+- Streaming TV and movies barely matter (about 30% churn either
+  way). The protective services are the security and support ones,
+  not entertainment.
+
+### 6. The models: logistic regression wins on AUC, and recall is the trade-off
+
+Stratified 80/20 train/test split (random_state=42): 5,625 train,
+1,407 test, test churn rate 26.6%. 45 features after one-hot
+encoding. Logistic regression uses `class_weight='balanced'` and
+random forest uses `class_weight='balanced_subsample'`; gradient
+boosting is unweighted.
+
+| Model | ROC-AUC | Precision (churn) | Recall (churn) | F1 (churn) | Accuracy |
+|---|---|---|---|---|---|
+| Logistic regression | 0.835 | 0.491 | 0.797 | 0.608 | 0.726 |
+| Gradient boosting | 0.826 | 0.610 | 0.527 | 0.565 | 0.785 |
+| Random forest | 0.813 | 0.622 | 0.476 | 0.539 | 0.784 |
+
+- **Best model by ROC-AUC: logistic regression, 0.835.** Gradient
+  boosting (0.826) and random forest (0.813) do not beat it — the
+  simpler model wins here.
+- Honest note on accuracy: logistic regression's raw accuracy
+  (**72.6%**) is *below* the 73.4% a "nobody churns" prediction
+  gets. Accuracy is the wrong metric on an imbalanced target; the
+  model earns its keep on recall.
+- The trade-off is real: logistic regression catches **79.7%** of
+  churners but only **49.1%** of the customers it flags actually
+  churn. Random forest is more precise (**62.2%**) but catches only
+  **47.6%** of churners. For a retention team, catching churners
+  matters more than being right about every flag — a wrongly flagged
+  customer just gets a retention offer.
+
+![ROC curves](images/roc_curves.svg)
+
+Confusion matrix for logistic regression on the test set (n = 1,407):
+
+| | Predicted stayed | Predicted churn |
+|---|---|---|
+| Actually stayed | 724 | 309 |
+| Actually churned | 76 | 298 |
+
+- Of the **374** customers who actually churned, the model caught
+  **298 (79.7%)** and missed **76**.
+- Of the **607** customers it flagged, **298** actually churned and
+  **309** stayed anyway.
+
+### 7. Top churn drivers
+
+Random forest feature importance (top 10):
+
+| Feature | Importance |
+|---|---|
+| TotalCharges | 0.141 |
+| tenure | 0.131 |
+| MonthlyCharges | 0.122 |
+| Contract_Month-to-month | 0.076 |
+| Contract_Two year | 0.039 |
+| OnlineSecurity_No | 0.036 |
+| TechSupport_No | 0.031 |
+| PaymentMethod_Electronic check | 0.029 |
+| InternetService_Fiber optic | 0.026 |
+| OnlineBackup_No | 0.018 |
+
+- The top three are **TotalCharges, tenure, and MonthlyCharges** —
+  the money-and-time story: newer customers paying more leave first.
+  Note that TotalCharges is mostly tenure × monthly charges, so it
+  is a proxy for those two, not a separate cause.
+- After the money variables, the drivers are the same ones the EDA
+  found: month-to-month contracts, no OnlineSecurity, no
+  TechSupport, electronic-check payment, and fiber optic.
+
+![Top churn drivers](images/feature_importance.svg)
+
+## What this means for retention
+
+1. **Save customers in year one.** Churn is 47.7% in the first 12
+   months and 9.5% after four years. Onboarding, early check-ins,
+   and first-bill support matter more than anything later — a
+   customer who survives year one mostly stays.
+2. **Move at-risk customers onto annual contracts.** Month-to-month
+   churns at 42.7% versus 2.8% on two-year contracts. An annual
+   contract with a real incentive (not a lock-in) is the cheapest
+   retention lever in the data.
+3. **Fix the payment method.** Electronic-check payers churn at
+   45.3%, the highest of any payment group. Offering auto-pay on a
+   card — or a small discount for switching — targets the single
+   highest-churn payment segment, and every automatic method sits
+   under 20% churn.
+
+## Files
+
+```
+customer-churn-prediction/
+├── churn_analysis.py   # full analysis + modelling: EDA, 3 models, findings
+├── requirements.txt    # pandas, scikit-learn, matplotlib, seaborn
+├── README.md
+├── data/
+│   └── Telco-Customer-Churn.csv   # 7,043 customers (IBM Telco dataset)
+└── images/
+    ├── churn_by_tenure.png / .svg
+    ├── churn_by_contract.png / .svg
+    ├── churn_by_payment.png / .svg
+    ├── roc_curves.png / .svg
+    ├── confusion_matrix.png / .svg
+    └── feature_importance.png / .svg
+```

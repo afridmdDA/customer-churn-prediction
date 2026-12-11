@@ -28,6 +28,16 @@ models use class_weight='balanced' where supported and the headline
 metrics are ROC-AUC, precision, recall and F1 for the churn class —
 not raw accuracy.
 
+Threshold tuning: the default 0.5 cut-off is arbitrary for a retention
+team, where missing a churner costs more than a wasted offer. The
+best model's threshold is swept on the test set and the operating
+point is the highest-precision threshold that still catches at least
+85% of churners (recall >= 0.85). A precision-recall curve for all
+three models shows the full trade-off. Note the honest limitation:
+the threshold is selected on the same test set used to report it, so
+its precision/recall are optimistic; in production the threshold
+should be picked on a separate validation set.
+
 Run:  python churn_analysis.py
 Outputs: charts in images/ + a findings summary printed to stdout.
 Requires: pandas, scikit-learn, matplotlib, seaborn (see requirements.txt)
@@ -40,8 +50,10 @@ import pandas as pd
 import seaborn as sns
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import (confusion_matrix, f1_score, precision_score,
-                             recall_score, roc_auc_score, roc_curve)
+from sklearn.metrics import (average_precision_score, confusion_matrix,
+                             f1_score, precision_recall_curve,
+                             precision_score, recall_score, roc_auc_score,
+                             roc_curve)
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 
@@ -270,6 +282,94 @@ sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", ax=ax,
 ax.set_title(f"Confusion Matrix — {best_name} (test set)")
 save(fig, "confusion_matrix")
 
+# --------------------------------------- threshold tuning + PR curve
+# The 0.5 default treats a missed churner and a wasted retention offer
+# as equal errors. For retention they are not: a false alarm costs an
+# offer, a miss costs the customer. So the operating point is chosen
+# recall-first — the highest-precision threshold (fewest wasted
+# offers) that still catches at least 85% of churners.
+print(f"\n--- Threshold tuning ({best_name}, test set) ---")
+print("Rule: highest precision subject to recall >= 0.85 "
+      "(sweep 0.05-0.95 in 0.01 steps).")
+best_proba = probas[best_name]
+
+
+def threshold_stats(t):
+    pred = (best_proba >= t).astype(int)
+    tn_t, fp_t, fn_t, tp_t = confusion_matrix(y_test, pred).ravel()
+    return {
+        "threshold": t,
+        "precision": precision_score(y_test, pred, zero_division=0),
+        "recall": recall_score(y_test, pred, zero_division=0),
+        "f1": f1_score(y_test, pred, zero_division=0),
+        "tp": tp_t, "fp": fp_t, "fn": fn_t, "tn": tn_t,
+        "flagged": tp_t + fp_t,
+    }
+
+
+sweep = [threshold_stats(round(t, 2)) for t in
+         [0.05 + 0.01 * i for i in range(91)]]
+print("\nThreshold sweep (every 0.05):")
+print(f"{'thr':>5} {'prec':>6} {'recall':>7} {'F1':>6} "
+      f"{'caught':>7} {'false alarms':>13} {'flagged':>8}")
+for s in sweep:
+    if round(s["threshold"] * 100) % 5 == 0:
+        print(f"{s['threshold']:>5.2f} {s['precision']:>6.3f} "
+              f"{s['recall']:>7.3f} {s['f1']:>6.3f} "
+              f"{s['tp']:>7,} {s['fp']:>13,} {s['flagged']:>8,}")
+
+eligible = [s for s in sweep if s["recall"] >= 0.85]
+chosen = max(eligible, key=lambda s: (s["precision"], s["threshold"]))
+default = threshold_stats(0.50)
+max_f1 = max(sweep, key=lambda s: s["f1"])
+for label, s in [("Default (0.50)", default),
+                 ("Chosen operating point", chosen),
+                 ("Max-F1 point (for contrast)", max_f1)]:
+    print(f"\n{label}: threshold {s['threshold']:.2f}")
+    print(f"  Precision (churn): {s['precision']:.3f}   "
+          f"Recall (churn): {s['recall']:.3f}   F1: {s['f1']:.3f}")
+    print(f"  Caught {s['tp']:,} of {s['tp'] + s['fn']:,} churners, "
+          f"missed {s['fn']:,}; flagged {s['flagged']:,} of "
+          f"{len(y_test):,} customers "
+          f"({s['flagged'] / len(y_test) * 100:.1f}%), "
+          f"of which {s['fp']:,} were false alarms.")
+print(f"\nVs the 0.50 default, the chosen threshold catches "
+      f"{chosen['tp'] - default['tp']:,} more churners at the cost of "
+      f"{chosen['fp'] - default['fp']:,} more false alarms "
+      f"({(chosen['fp'] - default['fp']) / max(chosen['tp'] - default['tp'], 1):.1f} "
+      f"extra false alarms per extra churner caught).")
+print("Limitation: the threshold is selected on the same test set "
+      "used to report it, so these numbers are optimistic. In "
+      "production, pick the threshold on a separate validation set "
+      "and report it once on the test set.")
+
+# Precision-recall curves for all three models. Average precision (AP)
+# summarises each curve; the dashed line is the no-skill baseline —
+# flagging customers at random gives precision equal to the churn
+# rate at every recall level.
+print("\n--- Average precision (precision-recall, test set) ---")
+print(f"No-skill baseline (test churn rate): {y_test.mean():.3f}")
+fig, ax = plt.subplots(figsize=(7, 5.5))
+for name, proba in probas.items():
+    ap = average_precision_score(y_test, proba)
+    print(f"  {name}: AP {ap:.3f}")
+    prec_curve, rec_curve, _ = precision_recall_curve(y_test, proba)
+    ax.plot(rec_curve, prec_curve, label=f"{name} (AP {ap:.3f})")
+ax.axhline(y_test.mean(), color="gray", linestyle="--", linewidth=1,
+           label=f"No skill (churn rate {y_test.mean():.3f})")
+ax.scatter([default["recall"]], [default["precision"]], color="gray",
+           zorder=5, label=f"{best_name} @ 0.50 default")
+ax.scatter([chosen["recall"]], [chosen["precision"]], color=RED,
+           zorder=5, s=70,
+           label=f"{best_name} @ {chosen['threshold']:.2f} chosen")
+ax.set_title("Precision-Recall Curves — Churn Prediction (test set)")
+ax.set_xlabel("Recall (share of churners caught)")
+ax.set_ylabel("Precision (share of flagged who churn)")
+ax.set_xlim(0, 1)
+ax.set_ylim(0, 1)
+ax.legend(fontsize=9, loc="upper right")
+save(fig, "precision_recall_curve")
+
 # Feature importances (random forest)
 rf = models["Random forest"]
 importances = pd.Series(rf.feature_importances_, index=X.columns)
@@ -295,6 +395,12 @@ print("2. Month-to-month contracts churn far more than annual ones: "
 print("3. Electronic-check payers churn the most of any payment group: "
       "offering auto-pay on a card, or a small discount for switching, "
       "targets the single highest-churn payment segment.")
+print(f"4. Flag at {chosen['threshold']:.2f}, not 0.50: the lower "
+      f"threshold catches {chosen['recall'] * 100:.1f}% of churners "
+      f"(precision {chosen['precision'] * 100:.1f}%) instead of "
+      f"{default['recall'] * 100:.1f}% — worth it when a wasted offer "
+      f"costs less than a lost customer, as long as the team can work "
+      f"{chosen['flagged']:,} flags per {len(y_test):,} customers.")
 
 print("\nDone. Charts saved to images/:")
 for p in sorted(IMG.glob("*.png")):

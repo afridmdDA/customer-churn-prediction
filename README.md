@@ -62,7 +62,7 @@ pip install -r requirements.txt
 python churn_analysis.py
 ```
 
-This prints the full findings to the terminal and saves 6 charts to
+This prints the full findings to the terminal and saves 7 charts to
 `images/` (each as `.png` and `.svg`).
 
 ## Findings
@@ -193,7 +193,54 @@ Confusion matrix for logistic regression on the test set (n = 1,407):
 - Of the **607** customers it flagged, **298** actually churned and
   **309** stayed anyway.
 
-### 7. Top churn drivers
+### 7. Threshold tuning: flag at 0.41, not the 0.50 default
+
+The 0.50 cut-off above is a software default, not a business decision:
+it treats a missed churner and a wasted retention offer as equal
+errors. For a retention team they are not — a false alarm costs an
+offer, a miss costs the customer. So the logistic-regression
+threshold was swept from 0.05 to 0.95 (0.01 steps) on the test set,
+with a recall-first rule: **the highest-precision threshold that
+still catches at least 85% of churners**.
+
+| Operating point | Threshold | Precision | Recall | F1 | Churners caught | Flagged | False alarms |
+|---|---|---|---|---|---|---|---|
+| Default | 0.50 | 0.491 | 0.797 | 0.608 | 298 / 374 | 607 (43.1%) | 309 |
+| **Chosen (recall ≥ 85%)** | **0.41** | **0.454** | **0.864** | **0.595** | **323 / 374** | **712 (50.6%)** | **389** |
+| Max F1 (for contrast) | 0.62 | 0.560 | 0.709 | 0.626 | 265 / 374 | 473 (33.6%) | 208 |
+
+- At **0.41** the model catches **323 of 374 churners (86.4%)** and
+  misses **51**, versus 298 caught and 76 missed at the default.
+- The price is workload: **712 of 1,407 customers flagged (50.6%)**,
+  of which **389** are false alarms. Versus the default, that is
+  **25 more churners caught for 80 more false alarms — 3.2 extra
+  false alarms per extra churner caught**. That trade fits retention
+  only if an offer is cheap relative to a lost customer and the team
+  can actually work half the customer base; if flag capacity is the
+  binding constraint, the max-F1 point (0.62) flags a third of
+  customers at 56.0% precision but lets recall fall to 70.9%.
+- The precision-recall curve shows why there is no free lunch here:
+  past roughly 80% recall, every extra churner caught costs several
+  false alarms, and precision falls toward the 26.6% churn-rate
+  baseline as recall approaches 100%.
+
+![Precision-recall curves](images/precision_recall_curve.svg)
+
+Average precision (the area summary of each curve) ranks the models
+slightly differently from ROC-AUC: gradient boosting **0.633**,
+logistic regression **0.617**, random forest **0.587**, against a
+no-skill baseline of **0.266** (the test churn rate). Gradient
+boosting is the most precise ranker at low recall; logistic
+regression was still threshold-tuned here because it has the best
+ROC-AUC and the highest recall in the operating range a retention
+team would use.
+
+Honest limitation: the threshold was selected on the same test set
+used to report it, so the 0.41 precision/recall numbers are
+optimistic. In production the threshold should be picked on a
+separate validation set and reported once on the test set.
+
+### 8. Top churn drivers
 
 Random forest feature importance (top 10):
 
@@ -235,6 +282,10 @@ Random forest feature importance (top 10):
    card — or a small discount for switching — targets the single
    highest-churn payment segment, and every automatic method sits
    under 20% churn.
+4. **Flag at 0.41, not 0.50.** The tuned threshold catches 86.4% of
+   churners at 45.4% precision, versus 79.7% recall at the default —
+   worth it when a wasted offer costs less than a lost customer, as
+   long as the team can work 712 flags per 1,407 customers.
 
 ## Files
 
@@ -250,6 +301,7 @@ customer-churn-prediction/
     ├── churn_by_contract.png / .svg
     ├── churn_by_payment.png / .svg
     ├── roc_curves.png / .svg
+    ├── precision_recall_curve.png / .svg
     ├── confusion_matrix.png / .svg
     └── feature_importance.png / .svg
 ```
